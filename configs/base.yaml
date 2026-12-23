@@ -1,0 +1,40 @@
+# Базовая конфигурация ProGit Assistant (см. spec.md §5.10).
+# Любой конфиг эксперимента наследует эти значения и переопределяет нужные поля.
+seed: 42
+
+corpus:
+  path: data/raw/progit2-ru
+  include: ["*.asc"]
+
+chunking:
+  strategy: headings      # fixed | headings | recursive
+  size: 400
+  overlap: 80
+
+embedding:
+  # Имя модели Hugging Face или путь к локальной папке со скачанной моделью.
+  # Для локальных моделей создайте configs/local.yaml (он в .gitignore).
+  model: Qwen/Qwen3-Embedding-0.6B
+  device: auto            # auto | cpu | cuda | mps
+  batch_size: 32
+
+retrieval:
+  mode: hybrid            # dense | sparse | hybrid
+  top_k: 5
+  candidate_k: 20
+  rrf_k: 60
+  rerank:
+    enabled: false
+    model: Qwen/Qwen3-Reranker-0.6B
+
+generation:
+  provider: ollama
+  model: qwen3.5:4b
+  base_url: http://localhost:11434
+  temperature: 0.1
+  prompt: strict          # strict | concise
+
+eval:
+  dataset: data/eval/questions.jsonl
+  judge_model: qwen3.5:4b
+  k_values: [1, 3, 5, 10]

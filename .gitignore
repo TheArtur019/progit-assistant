@@ -1,0 +1,42 @@
+# Virtual environments
+.venv/
+.env
+.env.*
+!.env.example
+
+# Python caches
+__pycache__/
+*.py[cod]
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Corpus (downloaded by scripts/fetch_corpus.py, not committed)
+data/raw/
+data/corpus_meta.json
+
+# Generated chunk exports (keep deterministic example)
+data/processed/chunks/*.jsonl
+!data/processed/chunks/sample.jsonl
+
+# Local machine configs (model paths, local flags)
+configs/local.yaml
+configs/local.*.yaml
+
+# Built indexes and other artifacts
+artifacts/
+
+# Experiment runs (except reference reports)
+results/*/
+!results/reference/
+
+# Local work plan
+plan.md
