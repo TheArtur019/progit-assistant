@@ -27,12 +27,17 @@ class ConfigError(ValueError):
     """Ошибка загрузки или валидации конфигурации."""
 
 
-def _default_ollama_base_url() -> str:
-    """Адрес Ollama из ``OLLAMA_BASE_URL`` или локальный адрес по умолчанию."""
+def _ollama_base_url_from_env() -> str | None:
+    """Адрес Ollama из ``OLLAMA_BASE_URL``, если переменная задана."""
     value = os.environ.get("OLLAMA_BASE_URL")
     if isinstance(value, str) and value.strip():
         return value.strip()
-    return DEFAULT_OLLAMA_BASE_URL
+    return None
+
+
+def _default_ollama_base_url() -> str:
+    """Адрес Ollama из ``OLLAMA_BASE_URL`` или локальный адрес по умолчанию."""
+    return _ollama_base_url_from_env() or DEFAULT_OLLAMA_BASE_URL
 
 
 @dataclass
@@ -232,6 +237,9 @@ def config_from_dict(data: dict[str, Any] | None) -> Config:
             f"Корень конфигурации должен быть словарём, получено {type(data).__name__}"
         )
     cfg: Config = _build_section(Config, data, "")
+    env_base_url = _ollama_base_url_from_env()
+    if env_base_url is not None:
+        cfg.generation.base_url = env_base_url
     validate_config(cfg)
     return cfg
 

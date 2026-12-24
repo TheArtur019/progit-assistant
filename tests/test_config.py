@@ -31,13 +31,19 @@ def test_empty_config_uses_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
     assert cfg.eval.k_values == [1, 3, 5, 10]
 
 
-def test_ollama_base_url_defaults_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_ollama_base_url_overrides_yaml_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("OLLAMA_BASE_URL", "  http://ollama.local:11434  ")
     cfg = config_from_dict({})
     assert cfg.generation.base_url == "http://ollama.local:11434"
 
     explicit = config_from_dict({"generation": {"base_url": "http://localhost:9999"}})
-    assert explicit.generation.base_url == "http://localhost:9999"
+    assert explicit.generation.base_url == "http://ollama.local:11434"
+
+
+def test_explicit_ollama_base_url_used_without_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("OLLAMA_BASE_URL", raising=False)
+    cfg = config_from_dict({"generation": {"base_url": "http://localhost:9999"}})
+    assert cfg.generation.base_url == "http://localhost:9999"
 
 
 def test_base_yaml_is_valid() -> None:

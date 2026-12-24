@@ -11,6 +11,13 @@ CLI-инструмент и исследовательский стенд для
 
 ## Статус
 
+Этап **M6**: подготовлены `Dockerfile`, `.dockerignore` и `compose.yaml` (Streamlit + CLI,
+volumes для `artifacts/`, `data/` и `results/`, доступ к Ollama на хосте через
+`host.docker.internal`), README дополнен схемой пайплайна, инструкциями для macOS/Windows
+и Docker, ограничениями. Проверка «с нуля» (`uv sync --frozen` → `fetch_corpus` →
+`index` → `ask` → `eval`) пройдена в чистой временной копии; сборка и запуск контейнера
+выполняются пользователем.
+
 Этап **M5** — section-level метрики поиска, LLM-judge, отчёты
 `metrics.json`/`predictions.jsonl`/`report.md`, команды `rag eval`/`rag compare`, матрица
 8 экспериментов `scripts/run_experiments.py` и ручная проверка judge — реализованы и
@@ -19,29 +26,67 @@ CLI-инструмент и исследовательский стенд для
 
 M4 (eval-датасет: 71 вопрос — 55 answerable и 16 unanswerable, генератор
 `scripts/generate_questions.py` и валидатор схемы) и M3 (генерация ответов через Ollama,
-`rag ask`, Streamlit-демо) готовы и закоммичены ранее. Следующий этап — M6 (Docker,
-полировка README и проверка «с нуля»).
+`rag ask`, Streamlit-демо) готовы ранее.
+
+## Схема пайплайна
+
+```text
+progit2-ru (.asc)
+      │ ingest: loader + парсер AsciiDoc
+      ▼
+chunking (fixed / headings / recursive)
+      │ эмбеддинги Qwen3-Embedding-0.6B
+      ▼
+FAISS + BM25 + metadata.jsonl ──► retrieval (dense / sparse / hybrid RRF)
+                                        │
+                                 Qwen3-Reranker-0.6B (опционально)
+                                        ▼
+                               Ollama qwen3.5:4b (strict / concise)
+                                        ▼
+                            ответ + источники [1]…[n] (или отказ)
+
+eval: data/eval/questions.jsonl ──► retrieval-метрики Recall@k / Hit@k / MRR
+                               └──► LLM-judge ответов (correctness, faithfulness,
+                                    citation_ok, refusal_ok)
+                                        │
+                                        ▼
+                     metrics.json / predictions.jsonl / report.md
+```
 
 ## Быстрый старт
 
+Требуется Python 3.12 (его установит `uv`) и [uv](https://docs.astral.sh/uv/).
+Для генерации ответов также нужен локальный [Ollama](https://ollama.com/download) и
+скачанная модель. Команды ниже одинаковы для macOS/Linux (bash/zsh) и Windows
+(PowerShell).
+
 ```bash
+# 1. Зависимости и проверки
 uv sync
 uv run rag --help
 uv run pytest
 uv run ruff check .
-```
 
-Требуется Python 3.12 (его установит `uv`) и [uv](https://docs.astral.sh/uv/).
-Для генерации ответов также нужен локальный [Ollama](https://ollama.com/download) и
-скачанная модель:
-
-```bash
+# 2. Ollama: приложение на macOS/Windows или сервер в терминале
 ollama serve            # или запустите приложение Ollama
 ollama pull qwen3.5:4b  # если тега нет в реестре — qwen3:4b, см. generation.model в конфиге
+
+# 3. Корпус, индекс и первый вопрос
+uv run python scripts/fetch_corpus.py
+uv run rag index --config configs/base.yaml
+uv run rag ask --config configs/base.yaml --question "Как отменить изменения в файле, не трогая индекс?"
 ```
 
-Ollama слушает `http://localhost:11434`; другой адрес можно указать в
-`generation.base_url` или переменной `OLLAMA_BASE_URL` (см. `.env.example`).
+Ollama слушает `http://localhost:11434`. Переменная `OLLAMA_BASE_URL` имеет приоритет над
+`generation.base_url` из YAML и удобна для Docker (см. `.env.example`):
+
+```bash
+# macOS / Linux
+export OLLAMA_BASE_URL=http://localhost:11434
+
+# Windows PowerShell
+$env:OLLAMA_BASE_URL = "http://localhost:11434"
+```
 
 ## Локальные модели и конфиг
 
@@ -442,9 +487,55 @@ uv run streamlit run app/streamlit_app.py
 - Тяжёлые модели эмбеддингов и реранкера загружаются один раз при первом вопросе и
   кэшируются в рамках процесса Streamlit.
 
+## Docker
+
+`Dockerfile` собирает образ Python 3.12 с `uv sync --frozen --no-dev` (CLI `rag` и
+Streamlit). Ollama остаётся на хосте: контейнер обращается к нему по
+`http://host.docker.internal:11434` (для Linux в `compose.yaml` добавлен
+`extra_hosts: host.docker.internal:host-gateway`). Внутри образа есть `git`, поэтому корпус
+можно скачать прямо из контейнера; модели эмбеддингов и реранкера при первом использовании
+скачиваются в `HF_HOME=/app/artifacts/huggingface` (persist через volume `./artifacts`).
+
+```bash
+# Ollama и модель должны быть готовы на хосте
+ollama serve
+ollama pull qwen3.5:4b
+
+# Сборка образа
+docker compose build
+
+# Корпус и индекс (данные и артефакты сохраняются в ./data и ./artifacts)
+docker compose run --rm app python scripts/fetch_corpus.py
+docker compose run --rm app rag index --config configs/base.yaml
+
+# Streamlit на http://localhost:8501
+docker compose up
+```
+
+CLI внутри контейнера:
+
+```bash
+docker compose run --rm app rag ask --config configs/base.yaml --question "Что такое ветка в Git?"
+docker compose run --rm app rag eval --config configs/experiments/06_hybrid_rerank_concise.yaml --limit 10
+```
+
+- Volume `./data:/app/data` хранит корпус, eval-датасет и чанки; `./artifacts:/app/artifacts` —
+  индексы, SQLite-кэши и HF-модели; `./results:/app/results` — отчёты eval-прогонов.
+- `configs/` встроен в образ (не монтируется), чтобы локальный `configs/local.yaml` с путями
+  вида `E:/models/...` не попал в контейнер. Для своих переносимых конфигов положите их в
+  `configs/` и пересоберите образ.
+- Адрес Ollama можно переопределить переменной `PROGIT_DOCKER_OLLAMA_BASE_URL` (например,
+  в `.env` рядом с `compose.yaml`). Порт Streamlit — `8501`.
+- Первый `rag index` в контейнере скачает `Qwen/Qwen3-Embedding-0.6B` (~1.2 ГБ) в
+  `./artifacts/huggingface`; реранкер скачивается только для конфигов с
+  `retrieval.rerank.enabled: true`. На CPU индексация идёт дольше, чем на CUDA/MPS.
+
 ## Структура проекта
 
 ```
+Dockerfile          образ приложения (Python 3.12, uv sync --frozen --no-dev, CLI + Streamlit)
+compose.yaml        сервис app: Streamlit :8501, volumes artifacts/data/results, Ollama на хосте
+.dockerignore       исключает .venv, кэши, артефакты, тесты и локальные конфиги из контекста сборки
 app/
   streamlit_app.py  Streamlit-демо: выбор конфига/индекса, вопрос, ответ, источники
 configs/            base.yaml (переносимый конфиг); local.yaml — локальные пути (в .gitignore)
@@ -467,6 +558,26 @@ src/progit_assistant/
   cli.py            команды `rag index|ask|eval|compare`
 tests/              pytest-тесты, включая Streamlit AppTest, eval-датасет, метрики, judge, отчёты и скрипты M5
 ```
+
+## Ограничения
+
+- Корпус — только русский перевод Pro Git (`progit2-ru`); другие корпуса и форматы
+  (PDF/HTML) в v1 не поддерживаются.
+- Оценка качества ограничена eval-датасетом из 71 вопроса (55 answerable + 16 unanswerable):
+  dense-бейзлайн уже даёт Recall@5 = 0.945, поэтому цель «≥ +10%» математически недостижима
+  (потолок +5.8%); фактический прирост лучшего конфига — +3.8% к лучшему dense-бейзлайну и
+  +5.9% к `01_fixed_dense`.
+- LLM-judge оценивает ответы той же модели (`qwen3.5:4b`), возможен self-preference;
+  поэтому проведена ручная проверка 20% выборки (согласие 96.7% по 4 полям).
+- Генерация и judge требуют запущенной Ollama с моделью `qwen3.5:4b`; при её отсутствии
+  команды возвращают понятную ошибку (код 2 для Ollama), Streamlit показывает предупреждение.
+- Эмбеддинги и реранкер по умолчанию работают на CPU, если CUDA/MPS недоступны; на CPU
+  индексация и eval заметно медленнее. GPU-сборка PyTorch при необходимости ставится
+  отдельно (см. раздел «Устройство вычислений»).
+- Docker-образ собирается с зависимостями из `uv.lock`; при первом запуске модели
+  скачиваются в `artifacts/huggingface`, поэтому нужен доступ в интернет и свободное место.
+  Сам контейнер не содержит Ollama и не запускает её.
+- В v1 нет авторизации, многопользовательского режима, истории чатов и стриминга ответов.
 
 ## Лицензия корпуса и атрибуция
 

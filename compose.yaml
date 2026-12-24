@@ -1,0 +1,32 @@
+services:
+  app:
+    build:
+      context: .
+    image: progit-assistant:latest
+    ports:
+      - "8501:8501"
+    environment:
+      # Ollama запускается на хосте; это значение можно переопределить,
+      # задав PROGIT_DOCKER_OLLAMA_BASE_URL в окружении или .env.
+      OLLAMA_BASE_URL: ${PROGIT_DOCKER_OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      HF_HOME: /app/artifacts/huggingface
+      STREAMLIT_SERVER_ADDRESS: 0.0.0.0
+      STREAMLIT_SERVER_PORT: "8501"
+      STREAMLIT_SERVER_HEADLESS: "true"
+    extra_hosts:
+      # Нужно на Linux, чтобы host.docker.internal указывал на хост.
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./artifacts:/app/artifacts
+      - ./data:/app/data
+      - ./results:/app/results
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8501/_stcore/health', timeout=3)"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
