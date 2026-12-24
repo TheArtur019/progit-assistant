@@ -316,9 +316,15 @@ class OllamaClient:
         messages: Sequence[Mapping[str, str]],
         options: Mapping[str, Any] | None = None,
         json_mode: bool = False,
+        think: bool | None = None,
         timeout: float | None = None,
     ) -> str:
-        """Отправить чат в ``/api/chat`` и вернуть текст ответа ассистента."""
+        """Отправить чат в ``/api/chat`` и вернуть текст ответа ассистента.
+
+        ``think=False`` отключает reasoning-режим моделей вроде Qwen3.5 (поле
+        ``think`` в запросе Ollama); ``None`` оставляет поведение сервера по
+        умолчанию.
+        """
         if not isinstance(model, str) or not model.strip():
             raise OllamaError("generation.model: не может быть пустым")
         if isinstance(messages, (str, bytes)) or not isinstance(messages, Sequence) or not messages:
@@ -343,6 +349,8 @@ class OllamaClient:
             normalized_options: dict[str, Any] | None = dict(options)
         else:
             normalized_options = None
+        if think is not None and not isinstance(think, bool):
+            raise OllamaError("think: ожидается bool или None")
 
         payload: dict[str, Any] = {
             "model": model.strip(),
@@ -351,6 +359,8 @@ class OllamaClient:
         }
         if json_mode:
             payload["format"] = "json"
+        if think is not None:
+            payload["think"] = think
         if normalized_options:
             payload["options"] = normalized_options
 

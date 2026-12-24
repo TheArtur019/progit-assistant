@@ -159,6 +159,32 @@ def test_chat_without_json_mode_omits_format_and_options() -> None:
     }
 
 
+def test_chat_passes_think_flag_and_lists_options() -> None:
+    opener = FakeOpener([_chat_outcome("ok")])
+    client = OllamaClient(opener=opener, sleep=FakeSleep())
+
+    assert (
+        client.chat(
+            model="qwen3.5:4b",
+            messages=[{"role": "user", "content": "q"}],
+            json_mode=True,
+            think=False,
+        )
+        == "ok"
+    )
+    payload = _request_json(opener.requests[0])
+    assert payload["think"] is False
+    assert payload["format"] == "json"
+
+    with pytest.raises(OllamaError, match="think"):
+        client.chat(
+            model="qwen3.5:4b",
+            messages=[{"role": "user", "content": "q"}],
+            think="no",  # type: ignore[arg-type]
+        )
+    assert len(opener.requests) == 1
+
+
 def test_chat_custom_timeout_is_passed() -> None:
     opener = FakeOpener([_chat_outcome()])
     client = OllamaClient(opener=opener, timeout=10.0, sleep=FakeSleep())

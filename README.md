@@ -11,10 +11,11 @@ CLI-инструмент и исследовательский стенд для
 
 ## Статус
 
-Этап **M3** — генерация ответов через Ollama, команда `rag ask` и Streamlit-демо —
-реализованы и покрыты тестами с замоканным Ollama. Следующий этап — M4: eval-датасет
-(разметка вопросов). Из CLI доступны `rag index` и `rag ask`; `eval` и `compare` — заглушки
-с понятным сообщением до этапов M4–M5.
+Этап **M4** — eval-датасет (71 вопрос: 55 answerable и 16 unanswerable), генератор
+кандидатов `scripts/generate_questions.py` и валидатор схемы — реализованы и покрыты
+тестами. M3 (генерация ответов через Ollama, `rag ask`, Streamlit-демо) закоммичен.
+Следующий этап — M5: метрики, judge и эксперименты. Из CLI доступны `rag index` и
+`rag ask`; `eval` и `compare` — заглушки с понятным сообщением до этапа M5.
 
 ## Быстрый старт
 
@@ -227,6 +228,47 @@ for source in result.sources:
 score выдачи ретривера: у RRF и у реранкера разные шкалы, поэтому порог подбирается под
 конкретный режим поиска.
 
+## Eval-датасет
+
+`data/eval/questions.jsonl` — 71 вопрос (55 answerable и 16 unanswerable) в формате
+spec §5.7: `id`, `question`, `type`, `gold_sections` (ID разделов, а не чанков),
+`gold_answer`, `gold_quote`, `notes`. У answerable-вопросов заполнены `gold_sections`,
+`gold_answer` и `gold_quote`, у unanswerable — пустые, а в `notes` указано, почему
+ответа в книге нет.
+
+Покрытие answerable-вопросов: все 10 глав (ch01 — 5, ch02 — 6, ch03 — 5, ch04 — 6,
+ch05 — 4, ch06 — 6, ch07 — 5, ch08 — 4, ch09 — 3, ch10 — 5) и все 3 приложения
+(A — 2, B — 2, C — 2).
+
+Как собран датасет:
+
+- `scripts/generate_questions.py` детерминированно сэмплирует подходящие чанки по
+  главам и приложениям (`--seed`, квоты; приложения получают по 2 вопроса) и просит
+  Ollama (`qwen3.5:4b`, JSON-режим, `think=false`) составить по фрагменту вопрос,
+  эталонный ответ и дословную цитату. Скрипт проверяет, что цитата — точная подстрока
+  фрагмента, отбрасывает дубликаты и поддерживает `--append`.
+- Живой прогон с `--n 72 --seed 42` и затем `--append --n 24 --seed 42` дал 75
+  кандидатов (56 + 19).
+- Все 75 кандидатов просмотрены вручную; 55 отобранных answerable-вопросов проверены
+  (формулировки, `gold_sections`, `gold_quote`, `gold_answer`), у части исправлены
+  формулировки и цитаты, 20 кандидатов не вошли в датасет. 16 unanswerable-вопросов
+  составлены вручную; для каждого проверено поиском по `data/raw/progit2-ru/**/*.asc`,
+  что ключевые понятия в книге не встречаются. Итого: 75 кандидатов сгенерировано LLM,
+  55 из них проверено и включено, ещё 16 вопросов добавлено вручную.
+
+Проверка схемы и DoD:
+
+```bash
+uv run python -m progit_assistant.evaluation.dataset
+uv run pytest tests/test_evaluation_dataset.py
+```
+
+Валидатор проверяет JSONL-схему, уникальность `id` и нормализованных вопросов,
+диапазоны (всего 60–80, answerable 45–60, unanswerable 15–20), покрытие всех 10 глав
+и минимум 2 приложений. Тест дополнительно проверяет, что все unanswerable-вопросы
+имеют пустые эталонные поля, а при наличии локального индекса — что каждый
+`gold_quote` дословно входит в текст своего раздела.
+
 ## CLI
 
 ```bash
@@ -264,10 +306,11 @@ app/
   streamlit_app.py  Streamlit-демо: выбор конфига/индекса, вопрос, ответ, источники
 configs/            base.yaml (переносимый конфиг); local.yaml — локальные пути (в .gitignore)
 data/               корпус, чанки, eval-датасет; data/raw/ и corpus_meta.json не коммитятся
+data/eval/questions.jsonl  eval-датасет: 71 вопрос (55 answerable + 16 unanswerable)
 data/processed/chunks/sample.jsonl  детерминированная выборка 100 чанков (в репозитории)
 artifacts/          построенные индексы и кэш эмбеддингов (не коммитятся)
 results/            отчёты eval-прогонов (не коммитятся, кроме эталонных)
-scripts/            fetch_corpus.py, chunk_corpus.py и будущие скрипты генерации вопросов
+scripts/            fetch_corpus.py, chunk_corpus.py, generate_questions.py
 src/progit_assistant/
   config.py         загрузка и валидация YAML-конфигов
   ingest/           загрузка корпуса и парсер AsciiDoc
@@ -275,8 +318,9 @@ src/progit_assistant/
   indexing/         эмбеддинги Qwen3 (embeddings.py), FAISS (faiss_index.py), BM25 (bm25_index.py), хранилище (store.py)
   retrieval/        dense, sparse, hybrid (RRF), rerank (Qwen3-Reranker), пайплайн Retriever
   generation/       Ollama-клиент, промпты strict/concise, оркестрация и парсинг ответа
+  evaluation/       схема и валидатор eval-датасета (dataset.py)
   cli.py            команды `rag index|ask|eval|compare` (index и ask; eval/compare — заглушки)
-tests/              pytest-тесты, включая Streamlit AppTest
+tests/              pytest-тесты, включая Streamlit AppTest и проверки eval-датасета
 ```
 
 ## Лицензия корпуса и атрибуция
