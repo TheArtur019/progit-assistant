@@ -1,0 +1,13 @@
+# Эксперимент 8/8 (spec.md §6): fixed + hybrid + strict (без реранкера).
+chunking:
+  strategy: fixed
+  size: 400
+  overlap: 80
+
+retrieval:
+  mode: hybrid
+  rerank:
+    enabled: false
+
+generation:
+  prompt: strict

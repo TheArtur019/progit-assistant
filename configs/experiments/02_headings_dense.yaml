@@ -1,0 +1,13 @@
+# Эксперимент 2/8 (spec.md §6): headings + dense + strict.
+chunking:
+  strategy: headings
+  size: 400
+  overlap: 80
+
+retrieval:
+  mode: dense
+  rerank:
+    enabled: false
+
+generation:
+  prompt: strict

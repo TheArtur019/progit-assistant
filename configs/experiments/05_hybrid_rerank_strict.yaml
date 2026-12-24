@@ -1,0 +1,14 @@
+# Эксперимент 5/8 (spec.md §6): лучший чанкинг + hybrid + Qwen3-Reranker + strict.
+chunking:
+  strategy: headings
+  size: 400
+  overlap: 80
+
+retrieval:
+  mode: hybrid
+  rerank:
+    enabled: true
+    model: Qwen/Qwen3-Reranker-0.6B
+
+generation:
+  prompt: strict

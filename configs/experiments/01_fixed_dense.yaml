@@ -1,0 +1,14 @@
+# Эксперимент 1/8 (spec.md §6): fixed + dense + strict.
+# Остальные параметры берутся из значений по умолчанию (config.py / configs/base.yaml).
+chunking:
+  strategy: fixed
+  size: 400
+  overlap: 80
+
+retrieval:
+  mode: dense
+  rerank:
+    enabled: false
+
+generation:
+  prompt: strict

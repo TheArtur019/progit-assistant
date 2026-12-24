@@ -11,11 +11,16 @@ CLI-инструмент и исследовательский стенд для
 
 ## Статус
 
-Этап **M4** — eval-датасет (71 вопрос: 55 answerable и 16 unanswerable), генератор
-кандидатов `scripts/generate_questions.py` и валидатор схемы — реализованы и покрыты
-тестами. M3 (генерация ответов через Ollama, `rag ask`, Streamlit-демо) закоммичен.
-Следующий этап — M5: метрики, judge и эксперименты. Из CLI доступны `rag index` и
-`rag ask`; `eval` и `compare` — заглушки с понятным сообщением до этапа M5.
+Этап **M5** — section-level метрики поиска, LLM-judge, отчёты
+`metrics.json`/`predictions.jsonl`/`report.md`, команды `rag eval`/`rag compare`, матрица
+8 экспериментов `scripts/run_experiments.py` и ручная проверка judge — реализованы и
+покрыты тестами. Эталонный отчёт по 8 конфигам лежит в
+[`results/reference/report.md`](results/reference/report.md).
+
+M4 (eval-датасет: 71 вопрос — 55 answerable и 16 unanswerable, генератор
+`scripts/generate_questions.py` и валидатор схемы) и M3 (генерация ответов через Ollama,
+`rag ask`, Streamlit-демо) готовы и закоммичены ранее. Следующий этап — M6 (Docker,
+полировка README и проверка «с нуля»).
 
 ## Быстрый старт
 
@@ -55,7 +60,9 @@ retrieval:
 ```
 
 Остальные параметры берутся по умолчанию; в командах ниже используйте
-`--config configs/local.yaml` вместо `configs/base.yaml`. Скачать модели один раз:
+`--config configs/local.yaml` вместо `configs/base.yaml` (для экспериментальных конфигов
+`scripts/run_experiments.py` сам подхватывает пути моделей из `configs/local.yaml`, не
+меняя флаги эксперимента вроде `rerank.enabled`). Скачать модели один раз:
 
 ```bash
 uv run hf download Qwen/Qwen3-Embedding-0.6B --local-dir E:/models/Qwen3-Embedding-0.6B
@@ -154,6 +161,8 @@ uv run rag index --config configs/local.yaml   # или configs/base.yaml
   `hybrid`), `top_k` (5), `candidate_k` (20) и `rrf_k` (60). Если включён
   `retrieval.rerank.enabled`, базовый поиск готовит до `candidate_k` кандидатов, а
   `Qwen3Reranker` (`Qwen/Qwen3-Reranker-0.6B`) переранжирует их в top-`top_k`.
+  `Retriever.search(query, top_k=...)` позволяет разово запросить глубину больше
+  `top_k` (например, top-10 для Recall@10 в eval), не меняя конфиг генерации.
 
 Результат поиска — `SearchResult(chunk_id, score, section_id, source_file, text)` с методом
 `to_dict()` в формате spec §5.5. Пустой индекс, отсутствие совпадений или пустая выдача
@@ -205,6 +214,9 @@ for hit in retriever.search("Как отменить изменения в фа�
   парсит JSON `{answer, sources, found}` в `AnswerResult` с источниками
   (`number`, `chunk_id`, `section_id`, `source_file`, `score`, `text`). При невалидном
   JSON срабатывает fallback-парсинг текста и ссылок `[n]` с предупреждением в лог.
+  `answer_with_results(question, results, client, cfg)` переиспользует уже найденные
+  фрагменты (так eval-харнесс делает один поиск на вопрос). Генерация вызывается с
+  `format: "json"` и `think=false`, чтобы Qwen3.5 не тратил время на reasoning.
 
 ```python
 from progit_assistant.config import load_config
@@ -269,17 +281,148 @@ uv run pytest tests/test_evaluation_dataset.py
 имеют пустые эталонные поля, а при наличии локального индекса — что каждый
 `gold_quote` дословно входит в текст своего раздела.
 
+## Eval-харнесс, judge и эксперименты (M5)
+
+Модуль `progit_assistant.evaluation`:
+
+- `retrieval_metrics.py` — section-level метрики `Recall@k`, `Hit@k` и `MRR` для
+  `k = 1, 3, 5, 10`: ранжированный список `section_id` схлопывает повторные чанки одного
+  раздела (порядок первого появления сохраняется), поэтому метрики не зависят от
+  стратегии чанкинга. Учитываются только answerable-вопросы с непустыми
+  `gold_sections`; unanswerable пропускаются (`n_skipped`), отсутствующая выдача или
+  пустой эталон дают нули, `k` больше длины выдачи не падает.
+- `judge.py` — LLM-judge (`qwen3.5:4b`, как в `eval.judge_model`) с `temperature=0`,
+  `format=json`, `think=false`; рубрика: `correctness` 0/1/2 (для unanswerable 2 —
+  корректный отказ, 0 — попытка ответить), `faithfulness` 0/1, `citation_ok` 0/1,
+  `refusal_ok` 0/1 и краткий `reason`. Ответ разбирается устойчиво (JSON, markdown-блок,
+  строки/булевы значения, regex-fallback и одна повторная попытка при неразбираемом
+  ответе). Результаты judge кэшируются в SQLite `artifacts/cache/judge.sqlite3` по
+  ключу «модель + сообщения + параметры».
+- `report.py` — прогон по датасету и артефакты в `results/<run_id>/`:
+  `metrics.json` (датасет, конфиг, индекс, retrieval- и answer-блоки, тайминги),
+  `predictions.jsonl` (вопрос, эталон, найденные фрагменты и разделы, ответ,
+  источники, оценки judge, тайминги) и `report.md` (таблица конфигурации, метрики,
+  выводы и 5–10 примеров ошибок). Для сравнения конфигов — сводная таблица, выводы о
+  вкладе компонентов, проверка целей spec §7 и примеры ошибок.
+
+### Команды eval и compare
+
+```bash
+# один конфиг; --limit N ограничивает число вопросов для быстрой проверки
+uv run rag eval --config configs/local.yaml --limit 10
+
+# несколько конфигов подряд + сводный отчёт comparison.md/comparison.json
+uv run rag compare --configs configs/experiments/01_fixed_dense.yaml \
+    configs/experiments/02_headings_dense.yaml --limit 10
+```
+
+`rag eval` пишет `results/<timestamp>-<config>/` (имя можно задать `--run-id`), печатает
+краткую сводку и возвращает `0` при успехе, `1` — при ошибке конфига/индекса/данных/
+Ollama-ответа, `2` — если Ollama недоступен. `rag compare` запускает каждый конфиг и
+дополнительно сохраняет `results/<timestamp>-compare/comparison.md` и `comparison.json`
+со всеми метриками и путями прогонов.
+
+### Матрица экспериментов (spec.md §6)
+
+В `configs/experiments/` лежат 8 переносимых YAML-конфигов (модели указаны именами HF;
+`rerank.enabled` задан самим экспериментом):
+
+| # | Файл | Чанкинг | Поиск | Реранкер | Промпт |
+|---|---|---|---|---|---|
+| 1 | `01_fixed_dense.yaml` | fixed | dense | нет | strict |
+| 2 | `02_headings_dense.yaml` | headings | dense | нет | strict |
+| 3 | `03_recursive_dense.yaml` | recursive | dense | нет | strict |
+| 4 | `04_hybrid.yaml` | лучший из 1–3 | hybrid | нет | strict |
+| 5 | `05_hybrid_rerank_strict.yaml` | лучший из 1–3 | hybrid | да | strict |
+| 6 | `06_hybrid_rerank_concise.yaml` | лучший из 1–3 | hybrid | да | concise |
+| 7 | `07_dense_rerank_strict.yaml` | лучший из 1–3 | dense | да | strict |
+| 8 | `08_fixed_hybrid.yaml` | fixed | hybrid | нет | strict |
+
+```bash
+uv run python scripts/run_experiments.py --limit 5   # быстрый smoke
+uv run python scripts/run_experiments.py             # полный прогон 8 конфигов
+```
+
+Скрипт строит/берёт из кэша индексы, прогоняет конфиги по порядку, после 1–3 выбирает
+лучший чанкинг по `Recall@5` и `MRR` (при равенстве — `Recall@10` и порядок матрицы) и
+подставляет его в 4–7. Пути локальных моделей из `configs/local.yaml` применяются только
+к `embedding.model`/`embedding.device`/`retrieval.rerank.model` (флаги эксперимента не
+переопределяются); можно отключить `--no-local` или указать `--embedding-model`,
+`--rerank-model`. Прогоны пишутся в `results/experiments/<конфиг>/`, сводные
+`report.md` + `summary.json` — в `results/experiments/` и `results/reference/`
+(`--no-reference` отключает копирование). Общий кэш judge переиспользуется между
+прогонами.
+
+### Ручная проверка judge (20% ответов)
+
+```bash
+# детерминированная выборка ceil(0.2 * N) ответов лучшего прогона (seed 42)
+uv run python scripts/check_judge_agreement.py select \
+    --predictions results/experiments/05_hybrid_rerank_strict/predictions.jsonl \
+    --out results/reference/manual_check.jsonl
+
+# после заполнения поля manual у каждой записи:
+uv run python scripts/check_judge_agreement.py score \
+    --manual-check results/reference/manual_check.jsonl \
+    --out results/reference/judge_agreement.json \
+    --report results/reference/report.md \
+    --summary results/reference/summary.json
+```
+
+`select` сохраняет вопрос, эталон, ответ, источники, top-5 найденного контекста и оценки
+judge, оставляя `manual: null`; `score` проверяет диапазоны оценок, считает согласие по
+каждому полю, общее согласие и полное совпадение, дописывает раздел в `report.md` и
+обновляет `quality_targets.judge_agreement_ge_80pct` в `summary.json`.
+
+### Результаты 8 конфигов
+
+Полный прогон на 71 вопросе (55 answerable + 16 unanswerable) с локальными
+`Qwen3-Embedding-0.6B`, `Qwen3-Reranker-0.6B` и `qwen3.5:4b` в Ollama; лучший чанкинг
+из 1–3 — `headings`. Сводный отчёт: [`results/reference/report.md`](results/reference/report.md),
+машиночитаемые итоги — [`summary.json`](results/reference/summary.json) и
+[`metrics.json`](results/reference/metrics.json) лучшего прогона.
+
+| Конфиг | Чанкинг | Поиск | Реранкер | Промпт | Recall@5 | Recall@10 | MRR | Refusal acc | Correctness | Время, с |
+|---|---|---|---|---|---:|---:|---:|---:|---:|---:|
+| 01_fixed_dense | fixed | dense | нет | strict | 0.927 | 0.927 | 0.888 | 1.000 | 1.789 | 192.0 |
+| 02_headings_dense | headings | dense | нет | strict | 0.945 | 0.964 | 0.915 | 1.000 | 1.845 | 165.1 |
+| 03_recursive_dense | recursive | dense | нет | strict | 0.945 | 0.964 | 0.915 | 1.000 | 1.845 | 85.4 |
+| 04_hybrid | headings | hybrid | нет | strict | 0.964 | 0.982 | 0.916 | 1.000 | 1.845 | 169.0 |
+| 05_hybrid_rerank_strict | headings | hybrid | да | strict | 0.982 | 0.982 | 0.952 | 1.000 | 1.901 | 239.4 |
+| 06_hybrid_rerank_concise | headings | hybrid | да | concise | 0.982 | 0.982 | 0.952 | 1.000 | 1.930 | 204.7 |
+| 07_dense_rerank_strict | headings | dense | да | strict | 0.982 | 0.982 | 0.937 | 1.000 | 1.873 | 247.6 |
+| 08_fixed_hybrid | fixed | hybrid | нет | strict | 0.945 | 0.945 | 0.886 | 1.000 | 1.746 | 170.4 |
+
+Лучший конфиг по Recall@5/MRR/correctness — **`06_hybrid_rerank_concise`**: Recall@5 = 0.982,
+MRR = 0.952, refusal accuracy = 1.000, correctness = 1.930. Относительно лучшего dense-бейзлайна
+`02_headings_dense` (Recall@5 = 0.945) прирост Recall@5 составил **+3.8%**; относительно
+`01_fixed_dense` (0.927) — **+5.9%**. Цель spec §7 «≥ +10%» на этом датасете не достигнута:
+всего 55 answerable-вопросов, а dense-бейзлайн уже близок к потолку (максимально возможный
+прирост к 0.945 — +5.8%). Гибридный поиск и реранкер дали абсолютный прирост Recall@5
++0.055 (3 вопроса из 55) и MRR +0.037 к лучшему dense-бейзлайну (к `01_fixed_dense` —
+MRR +0.064).
+
+Ручная проверка judge: детерминированная выборка 15 из 71 ответов (21.1%, `seed=42`)
+лучшего конфига, заполненные оценки — в [`manual_check.jsonl`](results/reference/manual_check.jsonl),
+расчёт — в [`judge_agreement.json`](results/reference/judge_agreement.json). Общее согласие
+по 4 полям — **96.7%** (цель ≥ 80% достигнута), полное совпадение всех полей — 86.7%;
+correctness 93.3%, faithfulness 100%, citation_ok 93.3%, refusal_ok 100%. Расхождения:
+судья снизил correctness для q006 из-за отсутствия слова «обычно» (оба способа названы),
+и поставил citation_ok=1 для q038, хотя в ответе нет ссылки `[n]`.
+
 ## CLI
 
 ```bash
 uv run rag index --config configs/local.yaml
 uv run rag ask --config configs/local.yaml --question "Как отменить изменения в файле, не трогая индекс?"
+uv run rag eval --config configs/local.yaml --limit 10
+uv run rag compare --configs configs/experiments/01_fixed_dense.yaml configs/experiments/02_headings_dense.yaml --limit 10
 ```
 
 `rag ask` печатает в stdout ответ и пронумерованные источники (раздел, файл, score и
 фрагмент текста); логи уходят в stderr. Коды возврата: `0` — успех (включая корректный
-отказ `found=false`), `1` — ошибка конфигурации, корпуса/индекса или модели, `2` — Ollama
-недоступен. Если индекс ещё не собран, команда подскажет выполнить `rag index`.
+отказ `found=false`), `1` — ошибка конфигурации, корпуса/индекса, модели или eval, `2` —
+Ollama недоступен. Если индекс ещё не собран, команда подскажет выполнить `rag index`.
 
 ## Streamlit-демо
 
@@ -294,8 +437,8 @@ uv run streamlit run app/streamlit_app.py
   файлами, score и подсветкой слов вопроса в тексте фрагмента.
 - При запуске проверяется доступность Ollama и наличие модели; без Ollama страница не
   падает, а показывает предупреждение с командами `ollama serve` / `ollama pull`.
-- Панель «Последний eval-прогон» показывает `results/<run>/metrics.json`, когда отчёты
-  появятся (этап M5).
+- Панель «Последний eval-прогон» показывает самый свежий `results/<run>/metrics.json`
+  (запуски `rag eval`/`rag compare` и `results/reference/metrics.json` при наличии).
 - Тяжёлые модели эмбеддингов и реранкера загружаются один раз при первом вопросе и
   кэшируются в рамках процесса Streamlit.
 
@@ -305,12 +448,14 @@ uv run streamlit run app/streamlit_app.py
 app/
   streamlit_app.py  Streamlit-демо: выбор конфига/индекса, вопрос, ответ, источники
 configs/            base.yaml (переносимый конфиг); local.yaml — локальные пути (в .gitignore)
+configs/experiments/  8 YAML-конфигов матрицы экспериментов spec.md §6
 data/               корпус, чанки, eval-датасет; data/raw/ и corpus_meta.json не коммитятся
 data/eval/questions.jsonl  eval-датасет: 71 вопрос (55 answerable + 16 unanswerable)
 data/processed/chunks/sample.jsonl  детерминированная выборка 100 чанков (в репозитории)
-artifacts/          построенные индексы и кэш эмбеддингов (не коммитятся)
-results/            отчёты eval-прогонов (не коммитятся, кроме эталонных)
-scripts/            fetch_corpus.py, chunk_corpus.py, generate_questions.py
+artifacts/          построенные индексы и кэш эмбеддингов/judge (не коммитятся)
+results/            отчёты eval-прогонов (не коммитятся, кроме results/reference/)
+results/reference/  эталонный report.md, summary.json, ручная проверка judge
+scripts/            fetch_corpus.py, chunk_corpus.py, generate_questions.py, run_experiments.py, check_judge_agreement.py
 src/progit_assistant/
   config.py         загрузка и валидация YAML-конфигов
   ingest/           загрузка корпуса и парсер AsciiDoc
@@ -318,9 +463,9 @@ src/progit_assistant/
   indexing/         эмбеддинги Qwen3 (embeddings.py), FAISS (faiss_index.py), BM25 (bm25_index.py), хранилище (store.py)
   retrieval/        dense, sparse, hybrid (RRF), rerank (Qwen3-Reranker), пайплайн Retriever
   generation/       Ollama-клиент, промпты strict/concise, оркестрация и парсинг ответа
-  evaluation/       схема и валидатор eval-датасета (dataset.py)
-  cli.py            команды `rag index|ask|eval|compare` (index и ask; eval/compare — заглушки)
-tests/              pytest-тесты, включая Streamlit AppTest и проверки eval-датасета
+  evaluation/       dataset.py, retrieval_metrics.py, judge.py, report.py (M4–M5)
+  cli.py            команды `rag index|ask|eval|compare`
+tests/              pytest-тесты, включая Streamlit AppTest, eval-датасет, метрики, judge, отчёты и скрипты M5
 ```
 
 ## Лицензия корпуса и атрибуция

@@ -8,6 +8,7 @@ from progit_assistant.generation.answer import (
     AnswerSource,
     ChatClient,
     answer_question,
+    answer_with_results,
     parse_llm_response,
 )
 from progit_assistant.generation.ollama_client import (
@@ -58,6 +59,7 @@ __all__ = [
     "OllamaUnavailableError",
     "PromptError",
     "answer_question",
+    "answer_with_results",
     "build_context",
     "build_messages",
     "build_system_prompt",

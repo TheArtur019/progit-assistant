@@ -314,6 +314,7 @@ def test_answer_question_calls_ollama_with_config_and_returns_sources() -> None:
     call = client.calls[0]
     assert call["model"] == "test/model:1b"
     assert call["json_mode"] is True
+    assert call["think"] is False
     assert call["options"] == {
         "temperature": 0.2,
         "top_p": 0.9,

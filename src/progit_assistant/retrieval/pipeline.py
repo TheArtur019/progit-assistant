@@ -76,32 +76,38 @@ class Retriever:
         else:
             self.reranker = None
 
-    def search(self, query: str) -> list[SearchResult]:
-        """Найти релевантные чанки по вопросу с учётом настроек конфига."""
+    def search(self, query: str, *, top_k: int | None = None) -> list[SearchResult]:
+        """Найти релевантные чанки по вопросу с учётом настроек конфига.
+
+        ``top_k`` позволяет запросить больше результатов, чем ``retrieval.top_k``
+        (например, для Recall@10 в eval), не меняя конфиг генерации ответа.
+        """
         checked_query = validate_query(query, "retriever.search")
+        requested_k = (
+            self.top_k if top_k is None else validate_positive_int(top_k, "retriever.search: top_k")
+        )
         if not self.index.chunks:
             return []
-        reranking = self.reranker is not None
-        target_k = self.candidate_k if reranking else self.top_k
+        depth = max(self.candidate_k, requested_k) if self.reranker is not None else requested_k
 
         if self._dense is not None:
-            candidates = self._dense.search(checked_query, k=target_k)
+            candidates = self._dense.search(checked_query, k=depth)
         elif self._sparse is not None:
-            candidates = self._sparse.search(checked_query, k=target_k)
+            candidates = self._sparse.search(checked_query, k=depth)
         else:
             assert self._hybrid is not None
             candidates = self._hybrid.search(
                 checked_query,
-                k=target_k,
-                candidate_k=self.candidate_k,
+                k=depth,
+                candidate_k=max(self.candidate_k, depth),
             )
 
         if self.reranker is None:
-            return candidates[: self.top_k]
-        candidates = candidates[: self.candidate_k]
+            return candidates[:requested_k]
+        candidates = candidates[:depth]
         if not candidates:
             return []
-        return self.reranker.rerank(checked_query, candidates, top_k=self.top_k)
+        return self.reranker.rerank(checked_query, candidates, top_k=requested_k)
 
 
 def build_retriever(

@@ -113,6 +113,7 @@ def _write_fixture(
     *,
     corpus_exists: bool = True,
     generation: dict[str, Any] | None = None,
+    evaluation: dict[str, Any] | None = None,
     documents: dict[str, str] | None = None,
     directory: str = "corpus",
 ) -> tuple[Path, Path]:
@@ -131,6 +132,8 @@ def _write_fixture(
     }
     if generation is not None:
         cfg_dict["generation"] = generation
+    if evaluation is not None:
+        cfg_dict["eval"] = evaluation
     cfg = config_from_dict(cfg_dict)
     config_path = tmp_path / f"{directory}.yaml"
     config_path.write_text(
@@ -144,10 +147,12 @@ def _write_smoke_fixture(
     tmp_path: Path,
     *,
     generation: dict[str, Any] | None = None,
+    evaluation: dict[str, Any] | None = None,
 ) -> tuple[Path, Path]:
     return _write_fixture(
         tmp_path,
         generation=generation,
+        evaluation=evaluation,
         documents=SMOKE_DOCUMENTS,
         directory="smoke-corpus",
     )
@@ -266,28 +271,210 @@ def test_cli_without_command_prints_help(capsys: pytest.CaptureFixture[str]) -> 
     assert "index" in output and "ask" in output and "compare" in output
 
 
-@pytest.mark.parametrize(
-    "argv_tail",
-    [
-        ["eval", "--config", "{config}"],
-        ["compare", "--configs", "{config}"],
-    ],
-)
-def test_cli_unimplemented_commands_explain_and_fail(
+class RoutingOllamaClient:
+    def __init__(self, base_url: str) -> None:
+        self.base_url = base_url
+        self.calls: list[dict[str, Any]] = []
+
+    def chat(self, **kwargs: Any) -> str:
+        self.calls.append(kwargs)
+        system = kwargs["messages"][0]["content"]
+        user = kwargs["messages"][-1]["content"]
+        if "судья" in system.casefold():
+            return json.dumps(
+                {
+                    "correctness": 2,
+                    "faithfulness": 1,
+                    "citation_ok": 1,
+                    "refusal_ok": 1,
+                    "reason": "ok",
+                },
+                ensure_ascii=False,
+            )
+        if "шарлотк" in user.casefold():
+            return json.dumps(
+                {"found": False, "answer": REFUSAL_TEXT, "sources": []},
+                ensure_ascii=False,
+            )
+        return json.dumps(
+            {
+                "found": True,
+                "answer": "Команда git revert отменяет изменения [1].",
+                "sources": [1],
+            },
+            ensure_ascii=False,
+        )
+
+
+def _eval_dataset(tmp_path: Path) -> Path:
+    from progit_assistant.evaluation.dataset import EvalQuestion, write_questions
+
+    dataset_path = tmp_path / "questions.jsonl"
+    write_questions(
+        dataset_path,
+        [
+            EvalQuestion(
+                id="q001",
+                question="Как отменить изменения?",
+                type="answerable",
+                gold_sections=("ch01-getting-started#undo",),
+                gold_answer="git revert отменяет изменения",
+                gold_quote="git revert отменяет изменения",
+                notes="",
+            ),
+            EvalQuestion(
+                id="q002",
+                question="Как создать ветку?",
+                type="answerable",
+                gold_sections=("ch03-git-branching#branch-create",),
+                gold_answer="git branch создаёт ветку",
+                gold_quote="git branch создаёт ветку",
+                notes="",
+            ),
+            EvalQuestion(
+                id="q003",
+                question="Как испечь шарлотку?",
+                type="unanswerable",
+                gold_sections=(),
+                gold_answer="",
+                gold_quote="",
+                notes="вне книги",
+            ),
+        ],
+    )
+    return dataset_path
+
+
+def _write_eval_fixture(tmp_path: Path) -> tuple[Path, Path]:
+    dataset_path = _eval_dataset(tmp_path)
+    documents = {
+        "ch01-getting-started.asc": (
+            "= Глава 1\n\n[[undo]]\n== Отмена изменений\n\n"
+            "Команда git revert отменяет изменения, создавая новый коммит.\n"
+        ),
+        "ch03-git-branching.asc": (
+            "= Глава 3\n\n[[branch-create]]\n== Создание ветки\n\n"
+            "Команда git branch создаёт новую ветку репозитория.\n"
+        ),
+    }
+    return _write_fixture(
+        tmp_path,
+        documents=documents,
+        directory="eval-corpus",
+        evaluation={
+            "dataset": str(dataset_path),
+            "k_values": [1, 3, 5, 10],
+            "judge_model": "qwen3.5:4b",
+        },
+    )
+
+
+def test_cli_eval_end_to_end_writes_reports(
     tmp_path: Path,
-    caplog: pytest.LogCaptureFixture,
-    argv_tail: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    config_path, _ = _write_fixture(tmp_path)
-    argv = [part.format(config=config_path) for part in argv_tail]
+    config_path, indexes_dir = _write_eval_fixture(tmp_path)
+    _build_test_index(config_path, indexes_dir, monkeypatch)
+    monkeypatch.setattr(cli, "DEFAULT_RESULTS_DIR", tmp_path / "results")
+    created: list[RoutingOllamaClient] = []
 
-    with caplog.at_level(logging.WARNING):
-        code = cli.main(argv)
+    def factory(base_url: str) -> RoutingOllamaClient:
+        client = RoutingOllamaClient(base_url)
+        created.append(client)
+        return client
 
-    assert code == 1
-    assert any("не реализована" in record.getMessage() for record in caplog.records)
-    assert any("rag index" in record.getMessage() for record in caplog.records)
-    assert any("rag ask" in record.getMessage() for record in caplog.records)
+    monkeypatch.setattr(cli, "OllamaClient", factory)
+    capsys.readouterr()
+
+    code = cli.main(
+        [
+            "eval",
+            "--config",
+            str(config_path),
+            "--limit",
+            "2",
+            "--run-id",
+            "cli-eval",
+        ]
+    )
+    output = capsys.readouterr().out
+
+    assert code == 0
+    assert "Eval завершён" in output
+    assert "Recall@5" in output
+    run_dir = tmp_path / "results" / "cli-eval"
+    assert (run_dir / "metrics.json").is_file()
+    assert (run_dir / "predictions.jsonl").is_file()
+    assert (run_dir / "report.md").is_file()
+    metrics = json.loads((run_dir / "metrics.json").read_text(encoding="utf-8"))
+    assert metrics["dataset"]["evaluated"] == 2
+    assert metrics["answers"]["correctness"] == 2.0
+    assert len(created) == 1
+    # 2 вопроса × (генерация + judge)
+    assert len(created[0].calls) == 4
+    assert "Recall@5" in (run_dir / "report.md").read_text(encoding="utf-8")
+
+
+def test_cli_eval_ollama_unavailable_returns_2(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    config_path, indexes_dir = _write_eval_fixture(tmp_path)
+    _build_test_index(config_path, indexes_dir, monkeypatch)
+    monkeypatch.setattr(cli, "DEFAULT_RESULTS_DIR", tmp_path / "results")
+    _install_fake_ollama(
+        monkeypatch,
+        error=OllamaUnavailableError("Не удалось подключиться к Ollama: проверьте `ollama serve`."),
+    )
+
+    with caplog.at_level(logging.ERROR):
+        code = cli.main(["eval", "--config", str(config_path), "--limit", "1"])
+
+    assert code == 2
+    assert any("Ollama недоступен" in record.getMessage() for record in caplog.records)
+
+
+def test_cli_compare_runs_configs_and_writes_summary(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    config_path, indexes_dir = _write_eval_fixture(tmp_path)
+    _build_test_index(config_path, indexes_dir, monkeypatch)
+    monkeypatch.setattr(cli, "DEFAULT_RESULTS_DIR", tmp_path / "results")
+    created: list[RoutingOllamaClient] = []
+
+    def factory(base_url: str) -> RoutingOllamaClient:
+        client = RoutingOllamaClient(base_url)
+        created.append(client)
+        return client
+
+    monkeypatch.setattr(cli, "OllamaClient", factory)
+    capsys.readouterr()
+
+    code = cli.main(
+        [
+            "compare",
+            "--configs",
+            str(config_path),
+            str(config_path),
+            "--limit",
+            "1",
+        ]
+    )
+    output = capsys.readouterr().out
+
+    assert code == 0
+    assert "Recall@5" in output
+    assert "Сводный отчёт" in output
+    assert len(created) == 2
+    compare_dirs = [p for p in (tmp_path / "results").iterdir() if p.name.endswith("-compare")]
+    assert len(compare_dirs) == 1
+    comparison = (compare_dirs[0] / "comparison.md").read_text(encoding="utf-8")
+    assert "Сводная таблица" in comparison
+    assert (compare_dirs[0] / "comparison.json").is_file()
 
 
 # --- `rag ask` ---------------------------------------------------------------
