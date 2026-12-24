@@ -11,9 +11,10 @@ CLI-инструмент и исследовательский стенд для
 
 ## Статус
 
-Этап **M2** — эмбеддинги, индексы, поиск (M2.1 — эмбеддинги, M2.2 — индексы, M2.3 — поиск готовы).
-Следующий этап — M3: генерация ответов через Ollama, команда `rag ask` и Streamlit-демо
-(сейчас из CLI реализован только `rag index`; `ask`/`eval`/`compare` — заглушки).
+Этап **M3** — генерация ответов через Ollama, команда `rag ask` и Streamlit-демо —
+реализованы и покрыты тестами с замоканным Ollama. Следующий этап — M4: eval-датасет
+(разметка вопросов). Из CLI доступны `rag index` и `rag ask`; `eval` и `compare` — заглушки
+с понятным сообщением до этапов M4–M5.
 
 ## Быстрый старт
 
@@ -25,6 +26,16 @@ uv run ruff check .
 ```
 
 Требуется Python 3.12 (его установит `uv`) и [uv](https://docs.astral.sh/uv/).
+Для генерации ответов также нужен локальный [Ollama](https://ollama.com/download) и
+скачанная модель:
+
+```bash
+ollama serve            # или запустите приложение Ollama
+ollama pull qwen3.5:4b  # если тега нет в реестре — qwen3:4b, см. generation.model в конфиге
+```
+
+Ollama слушает `http://localhost:11434`; другой адрес можно указать в
+`generation.base_url` или переменной `OLLAMA_BASE_URL` (см. `.env.example`).
 
 ## Локальные модели и конфиг
 
@@ -168,9 +179,89 @@ for hit in retriever.search("Как отменить изменения в фа�
 и указать путь в `retrieval.rerank.model` либо отключить реранкер — тихого fallback нет.
 Для реранкера используется то же устройство, что и `embedding.device` (`auto`: cuda → mps → cpu).
 
+## Генерация ответов (Ollama)
+
+Модуль `progit_assistant.generation` отвечает за вызов локальной LLM и разбор ответа:
+
+- `OllamaClient` (`generation/ollama_client.py`) обращается к Ollama HTTP API:
+  `GET /api/tags` (health-check и проверка наличия модели) и `POST /api/chat` с
+  `stream: false` и `format: "json"`. Таймауты чтения и ретраи с экспоненциальной
+  задержкой отделены от короткого таймаута установки TCP-соединения; ошибки разделены
+  на недоступность сервера (`OllamaUnavailableError`), отсутствие модели
+  (`OllamaModelNotFoundError`) и некорректный ответ (`OllamaResponseError`).
+- Параметры генерации по умолчанию из spec §5.6: модель `qwen3.5:4b`,
+  `temperature=0.1`, `top_p=0.9`, `num_ctx=8192`, `seed` из конфига (`42`);
+  `temperature`, `model`, `base_url`, `prompt` и `min_score` задаются в секции
+  `generation` YAML-конфига.
+- `generation/prompts.py` собирает нумерованный контекст `[1]…[n]` с `section_id`,
+  `source_file` и текстом фрагмента. Промпт `strict` требует отвечать только по
+  контексту, подкреплять утверждения ссылками `[1]`, `[2]` и при отсутствии ответа
+  вернуть `found=false` и «В документации нет ответа на этот вопрос.»; промпт `concise` —
+  короткая версия для сравнительных экспериментов (`generation.prompt`).
+- `generation/answer.py`: `answer_question(question, retriever, client, cfg)` ищет
+  фрагменты, при пустой выдаче или лучшем score ниже `generation.min_score` сразу
+  возвращает канонический отказ без вызова LLM, иначе отправляет промпт в Ollama и
+  парсит JSON `{answer, sources, found}` в `AnswerResult` с источниками
+  (`number`, `chunk_id`, `section_id`, `source_file`, `score`, `text`). При невалидном
+  JSON срабатывает fallback-парсинг текста и ссылок `[n]` с предупреждением в лог.
+
+```python
+from progit_assistant.config import load_config
+from progit_assistant.generation import OllamaClient, answer_question
+from progit_assistant.indexing import load_index_for_config
+from progit_assistant.retrieval import build_retriever
+
+cfg = load_config("configs/local.yaml")
+index = load_index_for_config(cfg)
+retriever = build_retriever(index, cfg)
+client = OllamaClient(cfg.generation.base_url)
+result = answer_question(
+    "Как отменить изменения в файле, не трогая индекс?", retriever, client, cfg
+)
+print(result.found, result.answer)
+for source in result.sources:
+    print(source.number, source.section_id, source.source_file)
+```
+
+`generation.min_score` по умолчанию `null` (без порога). Порог сравнивается с лучшим
+score выдачи ретривера: у RRF и у реранкера разные шкалы, поэтому порог подбирается под
+конкретный режим поиска.
+
+## CLI
+
+```bash
+uv run rag index --config configs/local.yaml
+uv run rag ask --config configs/local.yaml --question "Как отменить изменения в файле, не трогая индекс?"
+```
+
+`rag ask` печатает в stdout ответ и пронумерованные источники (раздел, файл, score и
+фрагмент текста); логи уходят в stderr. Коды возврата: `0` — успех (включая корректный
+отказ `found=false`), `1` — ошибка конфигурации, корпуса/индекса или модели, `2` — Ollama
+недоступен. Если индекс ещё не собран, команда подскажет выполнить `rag index`.
+
+## Streamlit-демо
+
+```bash
+uv run streamlit run app/streamlit_app.py
+```
+
+- В боковой панели выбираются конфиг из `configs/*.yaml` (по умолчанию `local.yaml`,
+  иначе `base.yaml`) и готовый индекс из `artifacts/indexes/*` (предпочитается индекс,
+  совпадающий с конфигом по чанкингу и модели эмбеддингов).
+- Поле вопроса → ответ, статус `found` и список процитированных источников с разделами,
+  файлами, score и подсветкой слов вопроса в тексте фрагмента.
+- При запуске проверяется доступность Ollama и наличие модели; без Ollama страница не
+  падает, а показывает предупреждение с командами `ollama serve` / `ollama pull`.
+- Панель «Последний eval-прогон» показывает `results/<run>/metrics.json`, когда отчёты
+  появятся (этап M5).
+- Тяжёлые модели эмбеддингов и реранкера загружаются один раз при первом вопросе и
+  кэшируются в рамках процесса Streamlit.
+
 ## Структура проекта
 
 ```
+app/
+  streamlit_app.py  Streamlit-демо: выбор конфига/индекса, вопрос, ответ, источники
 configs/            base.yaml (переносимый конфиг); local.yaml — локальные пути (в .gitignore)
 data/               корпус, чанки, eval-датасет; data/raw/ и corpus_meta.json не коммитятся
 data/processed/chunks/sample.jsonl  детерминированная выборка 100 чанков (в репозитории)
@@ -183,8 +274,9 @@ src/progit_assistant/
   chunking/         стратегии чанкинга fixed, headings, recursive
   indexing/         эмбеддинги Qwen3 (embeddings.py), FAISS (faiss_index.py), BM25 (bm25_index.py), хранилище (store.py)
   retrieval/        dense, sparse, hybrid (RRF), rerank (Qwen3-Reranker), пайплайн Retriever
-  cli.py            команды `rag index|ask|eval|compare` (пока реализован `index`)
-tests/              pytest-тесты
+  generation/       Ollama-клиент, промпты strict/concise, оркестрация и парсинг ответа
+  cli.py            команды `rag index|ask|eval|compare` (index и ask; eval/compare — заглушки)
+tests/              pytest-тесты, включая Streamlit AppTest
 ```
 
 ## Лицензия корпуса и атрибуция

@@ -12,7 +12,8 @@ from progit_assistant.config import (
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_empty_config_uses_defaults() -> None:
+def test_empty_config_uses_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("OLLAMA_BASE_URL", raising=False)
     cfg = config_from_dict({})
     assert cfg.seed == 42
     assert cfg.chunking.strategy == "headings"
@@ -25,7 +26,18 @@ def test_empty_config_uses_defaults() -> None:
     assert cfg.retrieval.rrf_k == 60
     assert cfg.retrieval.rerank.enabled is False
     assert cfg.generation.base_url == "http://localhost:11434"
+    assert cfg.generation.prompt == "strict"
+    assert cfg.generation.min_score is None
     assert cfg.eval.k_values == [1, 3, 5, 10]
+
+
+def test_ollama_base_url_defaults_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OLLAMA_BASE_URL", "  http://ollama.local:11434  ")
+    cfg = config_from_dict({})
+    assert cfg.generation.base_url == "http://ollama.local:11434"
+
+    explicit = config_from_dict({"generation": {"base_url": "http://localhost:9999"}})
+    assert explicit.generation.base_url == "http://localhost:9999"
 
 
 def test_base_yaml_is_valid() -> None:
@@ -36,6 +48,9 @@ def test_base_yaml_is_valid() -> None:
     assert cfg.embedding.batch_size == 32
     assert cfg.retrieval.rerank.enabled is False
     assert cfg.retrieval.rerank.model == "Qwen/Qwen3-Reranker-0.6B"
+    assert cfg.generation.model == "qwen3.5:4b"
+    assert cfg.generation.prompt == "strict"
+    assert cfg.generation.min_score is None
     assert cfg.eval.dataset == "data/eval/questions.jsonl"
 
 
@@ -88,12 +103,26 @@ def test_bool_is_not_int() -> None:
         ({"retrieval": {"top_k": 30, "candidate_k": 20}}, "candidate_k"),
         ({"generation": {"prompt": "verbose"}}, "generation.prompt"),
         ({"generation": {"provider": "openai"}}, "generation.provider"),
+        ({"generation": {"model": "  "}}, "generation.model"),
+        ({"generation": {"base_url": "  "}}, "generation.base_url"),
+        ({"generation": {"min_score": "0.2"}}, "generation.min_score"),
         ({"eval": {"k_values": [5, 1]}}, "eval.k_values"),
     ],
 )
 def test_invalid_values_rejected(data: dict, match: str) -> None:
     with pytest.raises(ConfigError, match=match):
         config_from_dict(data)
+
+
+def test_min_score_accepts_number_and_rejects_non_finite() -> None:
+    cfg = config_from_dict({"generation": {"min_score": 0}})
+    assert cfg.generation.min_score == 0.0
+    assert isinstance(cfg.generation.min_score, float)
+
+    with pytest.raises(ConfigError, match="generation.min_score"):
+        config_from_dict({"generation": {"min_score": float("nan")}})
+    with pytest.raises(ConfigError, match="generation.min_score"):
+        config_from_dict({"generation": {"min_score": float("inf")}})
 
 
 def test_missing_file_raises_config_error(tmp_path: Path) -> None:

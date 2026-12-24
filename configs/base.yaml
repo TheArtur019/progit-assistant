@@ -33,6 +33,7 @@ generation:
   base_url: http://localhost:11434
   temperature: 0.1
   prompt: strict          # strict | concise
+  min_score: null         # порог early-refusal по лучшему score; null — без порога
 
 eval:
   dataset: data/eval/questions.jsonl

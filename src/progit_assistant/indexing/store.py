@@ -45,9 +45,11 @@ __all__ = [
     "build_index",
     "compute_corpus_hash",
     "compute_index_key",
+    "compute_index_key_for_config",
     "index_directory",
     "iter_corpus_files",
     "load_index",
+    "load_index_for_config",
     "read_manifest",
     "read_metadata",
     "resolve_corpus_path",
@@ -446,6 +448,36 @@ def load_index(
         faiss=faiss_index,
         bm25=bm25_index,
     )
+
+
+def compute_index_key_for_config(cfg: Config, *, cwd: Path | None = None) -> str:
+    """Вычислить ключ индекса по конфигу без загрузки модели эмбеддингов."""
+    corpus_root = resolve_corpus_path(cfg.corpus.path, cwd)
+    if not corpus_root.is_dir():
+        raise StoreError(
+            f"Каталог корпуса не найден: {corpus_root}. "
+            "Скачайте корпус: `uv run python scripts/fetch_corpus.py`."
+        )
+    files = iter_corpus_files(corpus_root, cfg.corpus.include)
+    corpus_hash = compute_corpus_hash(corpus_root, cfg.corpus.include, files=files)
+    return compute_index_key(corpus_hash, cfg.chunking, cfg.embedding.model)
+
+
+def load_index_for_config(
+    cfg: Config,
+    *,
+    indexes_dir: str | Path = DEFAULT_INDEXES_DIR,
+    cwd: Path | None = None,
+) -> LoadedIndex:
+    """Загрузить готовый индекс, соответствующий конфигу (без сборки)."""
+    key = compute_index_key_for_config(cfg, cwd=cwd)
+    directory = index_directory(indexes_dir, key)
+    if not (directory / MANIFEST_FILENAME).is_file():
+        raise StoreError(
+            f"Индекс для конфига не найден: {directory} (ключ {key}). "
+            "Постройте его: `uv run rag index --config <путь_к_конфигу>`."
+        )
+    return load_index(directory, expected_key=key)
 
 
 def build_index(

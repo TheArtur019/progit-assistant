@@ -6,11 +6,16 @@
 
 from __future__ import annotations
 
+import math
+import os
+import types
 from dataclasses import dataclass, field, fields, is_dataclass
 from pathlib import Path
-from typing import Any, get_args, get_origin, get_type_hints
+from typing import Any, Union, get_args, get_origin, get_type_hints
 
 import yaml
+
+DEFAULT_OLLAMA_BASE_URL = "http://localhost:11434"
 
 _CHUNKING_STRATEGIES = ("fixed", "headings", "recursive")
 _EMBEDDING_DEVICES = ("auto", "cpu", "cuda", "mps")
@@ -20,6 +25,14 @@ _PROMPT_STYLES = ("strict", "concise")
 
 class ConfigError(ValueError):
     """Ошибка загрузки или валидации конфигурации."""
+
+
+def _default_ollama_base_url() -> str:
+    """Адрес Ollama из ``OLLAMA_BASE_URL`` или локальный адрес по умолчанию."""
+    value = os.environ.get("OLLAMA_BASE_URL")
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return DEFAULT_OLLAMA_BASE_URL
 
 
 @dataclass
@@ -61,9 +74,10 @@ class RetrievalConfig:
 class GenerationConfig:
     provider: str = "ollama"
     model: str = "qwen3.5:4b"
-    base_url: str = "http://localhost:11434"
+    base_url: str = field(default_factory=_default_ollama_base_url)
     temperature: float = 0.1
     prompt: str = "strict"
+    min_score: float | None = None
 
 
 @dataclass
@@ -128,6 +142,18 @@ def _validate_scalar(value: Any, hint: Any, path: str) -> Any:
             raise ConfigError(f"{path}: ожидается список типа {args[0].__name__}")
         return list(value)
 
+    # Optional-поля (например, float | None): null допустим, иначе проверяем
+    # значение по единственному не-None типу.
+    if origin in (Union, types.UnionType):
+        if value is None:
+            if type(None) in args:
+                return None
+            raise ConfigError(f"{path}: null не допускается")
+        non_none = [arg for arg in args if arg is not type(None)]
+        if len(non_none) == 1:
+            return _validate_scalar(value, non_none[0], path)
+        raise ConfigError(f"{path}: неподдерживаемый составной тип")
+
     # bool — подкласс int, поэтому проверяем раньше int
     if hint is bool:
         if not isinstance(value, bool):
@@ -175,12 +201,18 @@ def validate_config(cfg: Config) -> None:
     if cfg.retrieval.rrf_k <= 0:
         raise ConfigError("retrieval.rrf_k: должно быть > 0")
 
+    if not cfg.generation.model.strip():
+        raise ConfigError("generation.model: не может быть пустым")
+    if not cfg.generation.base_url.strip():
+        raise ConfigError("generation.base_url: не может быть пустым")
     if cfg.generation.provider != "ollama":
         raise ConfigError(
             f"generation.provider: поддерживается только 'ollama', не {cfg.generation.provider!r}"
         )
     if not 0.0 <= cfg.generation.temperature <= 2.0:
         raise ConfigError("generation.temperature: должно быть в диапазоне [0, 2]")
+    if cfg.generation.min_score is not None and not math.isfinite(cfg.generation.min_score):
+        raise ConfigError("generation.min_score: должно быть конечным числом или null")
     if cfg.generation.prompt not in _PROMPT_STYLES:
         raise ConfigError(f"generation.prompt: {cfg.generation.prompt!r} не из {_PROMPT_STYLES}")
 
