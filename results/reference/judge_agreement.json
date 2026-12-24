@@ -1,0 +1,238 @@
+{
+  "all_fields_agreement": 0.866667,
+  "field_agreement": {
+    "citation_ok": 0.933333,
+    "correctness": 0.933333,
+    "faithfulness": 1.0,
+    "refusal_ok": 1.0
+  },
+  "n_checked": 15,
+  "overall_agreement": 0.966667,
+  "questions": [
+    {
+      "judge": {
+        "citation_ok": 1,
+        "correctness": 2,
+        "faithfulness": 1,
+        "refusal_ok": 1
+      },
+      "manual": {
+        "citation_ok": 1,
+        "correctness": 2,
+        "faithfulness": 1,
+        "refusal_ok": 1
+      },
+      "question_id": "q002"
+    },
+    {
+      "judge": {
+        "citation_ok": 1,
+        "correctness": 2,
+        "faithfulness": 1,
+        "refusal_ok": 1
+      },
+      "manual": {
+        "citation_ok": 1,
+        "correctness": 2,
+        "faithfulness": 1,
+        "refusal_ok": 1
+      },
+      "question_id": "q003"
+    },
+    {
+      "judge": {
+        "citation_ok": 1,
+        "correctness": 2,
+        "faithfulness": 1,
+        "refusal_ok": 1
+      },
+      "manual": {
+        "citation_ok": 1,
+        "correctness": 2,
+        "faithfulness": 1,
+        "refusal_ok": 1
+      },
+      "question_id": "q004"
+    },
+    {
+      "judge": {
+        "citation_ok": 1,
+        "correctness": 1,
+        "faithfulness": 1,
+        "refusal_ok": 1
+      },
+      "manual": {
+        "citation_ok": 1,
+        "correctness": 2,
+        "faithfulness": 1,
+        "refusal_ok": 1
+      },
+      "question_id": "q006"
+    },
+    {
+      "judge": {
+        "citation_ok": 1,
+        "correctness": 2,
+        "faithfulness": 1,
+        "refusal_ok": 1
+      },
+      "manual": {
+        "citation_ok": 1,
+        "correctness": 2,
+        "faithfulness": 1,
+        "refusal_ok": 1
+      },
+      "question_id": "q012"
+    },
+    {
+      "judge": {
+        "citation_ok": 1,
+        "correctness": 2,
+        "faithfulness": 1,
+        "refusal_ok": 1
+      },
+      "manual": {
+        "citation_ok": 1,
+        "correctness": 2,
+        "faithfulness": 1,
+        "refusal_ok": 1
+      },
+      "question_id": "q014"
+    },
+    {
+      "judge": {
+        "citation_ok": 1,
+        "correctness": 2,
+        "faithfulness": 1,
+        "refusal_ok": 1
+      },
+      "manual": {
+        "citation_ok": 1,
+        "correctness": 2,
+        "faithfulness": 1,
+        "refusal_ok": 1
+      },
+      "question_id": "q015"
+    },
+    {
+      "judge": {
+        "citation_ok": 1,
+        "correctness": 2,
+        "faithfulness": 1,
+        "refusal_ok": 1
+      },
+      "manual": {
+        "citation_ok": 1,
+        "correctness": 2,
+        "faithfulness": 1,
+        "refusal_ok": 1
+      },
+      "question_id": "q018"
+    },
+    {
+      "judge": {
+        "citation_ok": 1,
+        "correctness": 2,
+        "faithfulness": 1,
+        "refusal_ok": 1
+      },
+      "manual": {
+        "citation_ok": 1,
+        "correctness": 2,
+        "faithfulness": 1,
+        "refusal_ok": 1
+      },
+      "question_id": "q028"
+    },
+    {
+      "judge": {
+        "citation_ok": 1,
+        "correctness": 2,
+        "faithfulness": 1,
+        "refusal_ok": 1
+      },
+      "manual": {
+        "citation_ok": 1,
+        "correctness": 2,
+        "faithfulness": 1,
+        "refusal_ok": 1
+      },
+      "question_id": "q029"
+    },
+    {
+      "judge": {
+        "citation_ok": 1,
+        "correctness": 2,
+        "faithfulness": 1,
+        "refusal_ok": 1
+      },
+      "manual": {
+        "citation_ok": 1,
+        "correctness": 2,
+        "faithfulness": 1,
+        "refusal_ok": 1
+      },
+      "question_id": "q032"
+    },
+    {
+      "judge": {
+        "citation_ok": 1,
+        "correctness": 2,
+        "faithfulness": 1,
+        "refusal_ok": 1
+      },
+      "manual": {
+        "citation_ok": 1,
+        "correctness": 2,
+        "faithfulness": 1,
+        "refusal_ok": 1
+      },
+      "question_id": "q036"
+    },
+    {
+      "judge": {
+        "citation_ok": 1,
+        "correctness": 2,
+        "faithfulness": 1,
+        "refusal_ok": 1
+      },
+      "manual": {
+        "citation_ok": 0,
+        "correctness": 2,
+        "faithfulness": 1,
+        "refusal_ok": 1
+      },
+      "question_id": "q038"
+    },
+    {
+      "judge": {
+        "citation_ok": 1,
+        "correctness": 2,
+        "faithfulness": 1,
+        "refusal_ok": 1
+      },
+      "manual": {
+        "citation_ok": 1,
+        "correctness": 2,
+        "faithfulness": 1,
+        "refusal_ok": 1
+      },
+      "question_id": "q065"
+    },
+    {
+      "judge": {
+        "citation_ok": 1,
+        "correctness": 2,
+        "faithfulness": 1,
+        "refusal_ok": 1
+      },
+      "manual": {
+        "citation_ok": 1,
+        "correctness": 2,
+        "faithfulness": 1,
+        "refusal_ok": 1
+      },
+      "question_id": "q071"
+    }
+  ]
+}

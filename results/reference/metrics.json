@@ -1,0 +1,119 @@
+{
+  "answers": {
+    "answer_rate_answerable": 1.0,
+    "citation_ok": 0.985915,
+    "correctness": 1.929577,
+    "correctness_answerable": 1.909091,
+    "correctness_distribution": {
+      "0": 0,
+      "1": 5,
+      "2": 66
+    },
+    "faithfulness": 1.0,
+    "n_answerable": 55,
+    "n_total": 71,
+    "n_unanswerable": 16,
+    "refusal_accuracy": 1.0,
+    "refusal_ok": 1.0
+  },
+  "config": {
+    "chunking": {
+      "overlap": 80,
+      "size": 400,
+      "strategy": "headings"
+    },
+    "corpus": {
+      "include": [
+        "*.asc"
+      ],
+      "path": "data/raw/progit2-ru"
+    },
+    "embedding": {
+      "batch_size": 32,
+      "device": "auto",
+      "model": "E:/models/Qwen3-Embedding-0.6B"
+    },
+    "eval": {
+      "dataset": "data/eval/questions.jsonl",
+      "judge_model": "qwen3.5:4b",
+      "k_values": [
+        1,
+        3,
+        5,
+        10
+      ]
+    },
+    "generation": {
+      "base_url": "http://localhost:11434",
+      "min_score": null,
+      "model": "qwen3.5:4b",
+      "prompt": "concise",
+      "provider": "ollama",
+      "temperature": 0.1
+    },
+    "retrieval": {
+      "candidate_k": 20,
+      "mode": "hybrid",
+      "rerank": {
+        "enabled": true,
+        "model": "E:/models/Qwen3-Reranker-0.6B"
+      },
+      "rrf_k": 60,
+      "top_k": 5
+    },
+    "seed": 42
+  },
+  "config_name": "06_hybrid_rerank_concise",
+  "dataset": {
+    "answerable": 55,
+    "evaluated": 71,
+    "limit": null,
+    "path": "D:\\Python\\ProGit_Assistant\\data\\eval\\questions.jsonl",
+    "total": 71,
+    "unanswerable": 16
+  },
+  "index": {
+    "corpus": {
+      "chunks": 1093,
+      "files": 110,
+      "sections": 538,
+      "sha256": "933da3ff1a3d6b7aef626c925a0acaa97c7fd12fcbf45f90d34a6205f3606836"
+    },
+    "counts": {
+      "chunks": 1093,
+      "dimension": 1024,
+      "files": 110,
+      "sections": 538
+    },
+    "embedding": {
+      "device": "cuda",
+      "dimension": 1024,
+      "model": "E:/models/Qwen3-Embedding-0.6B",
+      "source": "E:\\models\\Qwen3-Embedding-0.6B"
+    },
+    "key": "93352a38a49af065",
+    "schema_version": 1
+  },
+  "retrieval": {
+    "hit@1": 0.927273,
+    "hit@10": 0.981818,
+    "hit@3": 0.981818,
+    "hit@5": 0.981818,
+    "mrr": 0.951515,
+    "n_questions": 55,
+    "n_skipped": 16,
+    "recall@1": 0.927273,
+    "recall@10": 0.981818,
+    "recall@3": 0.981818,
+    "recall@5": 0.981818
+  },
+  "run_id": "06_hybrid_rerank_concise",
+  "schema_version": 1,
+  "timings": {
+    "generation_seconds": 75.523,
+    "judge_seconds": 60.623,
+    "retrieval_seconds": 68.56,
+    "seconds_per_question": 2.883,
+    "total_seconds": 204.706
+  }
+}

@@ -27,6 +27,7 @@ __all__ = [
     "AnswerSource",
     "ChatClient",
     "answer_question",
+    "answer_with_results",
     "parse_llm_response",
 ]
 
@@ -49,6 +50,7 @@ class ChatClient(Protocol):
         messages: Sequence[Mapping[str, str]],
         options: Mapping[str, Any] | None = None,
         json_mode: bool = False,
+        think: bool | None = None,
         timeout: float | None = None,
     ) -> str: ...
 
@@ -311,16 +313,16 @@ def parse_llm_response(raw_text: str, results: Sequence[SearchResult]) -> Answer
     return _fallback_parse(raw_text, checked_results, error or "неизвестная ошибка")
 
 
-def answer_question(
+def answer_with_results(
     question: str,
-    retriever: Any,
+    results: Sequence[SearchResult],
     client: ChatClient,
     cfg: Config,
 ) -> AnswerResult:
-    """Найти фрагменты, получить ответ LLM и вернуть его с источниками.
+    """Получить ответ LLM по уже найденным фрагментам (без повторного поиска).
 
-    Если поиск ничего не дал или лучший score ниже ``generation.min_score``,
-    возвращается канонический отказ без вызова Ollama.
+    Используется и в :func:`answer_question`, и в eval-прогоне, где поиск
+    выполняется один раз с запасом до ``max(k_values)``.
     """
     if not isinstance(question, str) or not question.strip():
         raise AnswerError("Вопрос должен быть непустой строкой")
@@ -328,21 +330,21 @@ def answer_question(
     if threshold is not None and not math.isfinite(threshold):
         raise AnswerError("generation.min_score: должно быть конечным числом или null")
 
-    cleaned_question = question.strip()
-    results = retriever.search(cleaned_question)
-    if not results:
+    checked_question = question.strip()
+    checked_results = list(results)
+    if not checked_results:
         logger.info("Поиск не дал результатов — отказ без вызова Ollama")
         return _refusal(used_llm=False)
-    if threshold is not None and max(result.score for result in results) < threshold:
+    if threshold is not None and max(result.score for result in checked_results) < threshold:
         logger.info(
             "Лучший score %.6f ниже порога generation.min_score=%.6f — отказ без вызова Ollama",
-            max(result.score for result in results),
+            max(result.score for result in checked_results),
             threshold,
         )
-        return _refusal(results, used_llm=False)
+        return _refusal(checked_results, used_llm=False)
 
     try:
-        messages = build_messages(cleaned_question, results, style=cfg.generation.prompt)
+        messages = build_messages(checked_question, checked_results, style=cfg.generation.prompt)
     except PromptError as exc:
         raise AnswerError(str(exc)) from exc
 
@@ -357,5 +359,23 @@ def answer_question(
         messages=messages,
         options=options,
         json_mode=True,
+        think=False,
     )
-    return parse_llm_response(raw, results)
+    return parse_llm_response(raw, checked_results)
+
+
+def answer_question(
+    question: str,
+    retriever: Any,
+    client: ChatClient,
+    cfg: Config,
+) -> AnswerResult:
+    """Найти фрагменты, получить ответ LLM и вернуть его с источниками.
+
+    Если поиск ничего не дал или лучший score ниже ``generation.min_score``,
+    возвращается канонический отказ без вызова Ollama.
+    """
+    if not isinstance(question, str) or not question.strip():
+        raise AnswerError("Вопрос должен быть непустой строкой")
+    results = retriever.search(question.strip())
+    return answer_with_results(question, results, client, cfg)

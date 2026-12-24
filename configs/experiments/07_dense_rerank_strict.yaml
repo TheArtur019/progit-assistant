@@ -1,0 +1,14 @@
+# Эксперимент 7/8 (spec.md §6): лучший чанкинг + dense + Qwen3-Reranker + strict.
+chunking:
+  strategy: headings
+  size: 400
+  overlap: 80
+
+retrieval:
+  mode: dense
+  rerank:
+    enabled: true
+    model: Qwen/Qwen3-Reranker-0.6B
+
+generation:
+  prompt: strict
